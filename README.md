@@ -124,7 +124,7 @@
 
 ## 执行时间
 
-- GitHub Actions 每 12 小时触发一次；定时任务可能延迟，实际执行时间以 Actions 记录为准
+- GitHub Actions 每天 00:00 UTC 触发一次；定时任务可能延迟，实际执行时间以 Actions 记录为准
 - 你也可以随时手动触发签到
 
 ## 注意事项
@@ -272,6 +272,17 @@
 
 ## AgentRouter 代理配置
 
+Actions 通过 `scripts/setup_proxy.sh` 按顺序选择第一个已配置的代理后端：
+
+1. `SOFTETHER_VPN_CONFIG`：导出的完整 `.vpn` 文件内容，保留原有换行。需要支持 TUN/TAP、IPv4 DHCP 及 root 权限的 Linux x86_64 环境。
+2. `PROXY_SUBSCRIPTION_URL`：Clash/Mihomo 订阅。
+3. `PROXY_SHARE_LINKS`：单独的节点分享链接或 HTTP、HTTPS、SOCKS 代理地址，每行一个，由 sing-box 处理。
+4. `CHECKIN_PROXY_URL`：已有代理地址。没有配置时直接连接。
+
+Actions 在任务结束后调用 `scripts/stop_proxy.sh`。本地使用时先将代理变量导出到 shell，再调用相同的启动与停止脚本。
+
+### Mihomo 订阅
+
 内置的 `agentrouter` 默认 `use_proxy: true`。GitHub 托管 runner 的机房出口容易触发 AgentRouter WAF，因此在 Actions 中使用 AgentRouter 时通常需要配置代理订阅；本地网络若能直接访问，则不一定需要。
 
 在仓库 Settings -> Environments -> production -> Environment secrets 中添加：
@@ -356,7 +367,7 @@ CHECKIN_PROXY_URL=http://127.0.0.1:7890 uv run checkin.py
 
 如果签到失败，请检查：
 
-1. 邮箱密码是否正确；Any Router 使用旧版 session 时，cookies 是否过期、`api_user` 是否匹配
+1. 检查邮箱密码或访问令牌；Any Router 使用旧版 session 时，检查 Cookie 是否过期、`api_user` 是否匹配
 2. AgentRouter 的订阅响应是否非空，provider 节点数是否大于 0
 3. 代理节点是否通过 WAF 探测；若全部失败，更新订阅或调整 `PROXY_NODE_FILTER`
 4. 自定义平台的域名与签到接口是否发生变化

@@ -427,6 +427,10 @@ def execute_check_in(client, account_name: str, provider_config, headers: dict):
 				return False
 	else:
 		print(f'[FAILED] {account_name}: Check-in failed - HTTP {response.status_code}')
+		if response.status_code == 401:
+			print('HINT: 请检查账号的登录凭据是否仍有效')
+		elif response.status_code == 404:
+			print(f'HINT: 签到端点 {sign_in_url} 不存在，请检查服务商的签到路径配置')
 		return False
 
 
@@ -679,6 +683,7 @@ async def main():
 	notification_content = []
 	current_balances = {}
 	account_check_in_details = {}
+	notified_account_keys: set[str] = set()
 	need_notify = False
 	balance_changed = False
 
@@ -743,12 +748,14 @@ async def main():
 				elif user_info_after:
 					account_result += f'\n{user_info_after.get("error", "Unknown error")}'
 				notification_content.append(account_result)
+				notified_account_keys.add(account_key)
 
 		except Exception as e:
 			account_name = account.get_display_name(i)
 			print(f'[FAILED] {account_name} processing exception: {e}')
 			need_notify = True
 			notification_content.append(f'[FAIL] {account_name} exception: {str(e)[:50]}...')
+			notified_account_keys.add(account_key)
 
 	current_balance_hash = generate_balance_hash(current_balances) if current_balances else None
 	if current_balance_hash:
@@ -766,12 +773,8 @@ async def main():
 	if balance_changed:
 		for i, account in enumerate(accounts):
 			account_key = f'account_{i + 1}'
-			if account_key in account_check_in_details:
-				detail = account_check_in_details[account_key]
-				account_name = detail['name']
-				account_result = format_check_in_notification(detail)
-				if not any(account_name in item for item in notification_content):
-					notification_content.append(account_result)
+			if account_key in account_check_in_details and account_key not in notified_account_keys:
+				notification_content.append(format_check_in_notification(account_check_in_details[account_key]))
 
 	if current_balance_hash:
 		save_balance_hash(current_balance_hash)
