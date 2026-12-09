@@ -28,10 +28,10 @@
 
 ### 2. 准备账号信息
 
-推荐直接配置邮箱和密码：
+- **Any Router** 推荐使用站点「设置 → 访问令牌」生成的个人访问令牌（PAT）。也支持邮箱密码和旧版 `session` cookies + `api_user` 配置。
+- **Agent Router** 使用邮箱和密码。脚本优先调用登录 API，该接口会同时完成签到，无需填写 `api_user`。
 
-- **Any Router**：支持邮箱密码登录，也兼容旧版 `session` cookies + `api_user` 配置。
-- **Agent Router**：请使用邮箱密码。脚本优先调用登录 API，该接口会同时完成签到，无需填写 `api_user`。
+创建 Any Router 令牌时，勾选「个人资料 → 查看」和「钱包 → 查看、编辑」，即 `profile:read`、`wallet:read`、`wallet:write`。每个账号使用自己的令牌。
 
 如果 Any Router 仍使用旧版 session 配置，可按下面步骤获取信息（也可借助 [在线 Secrets 配置生成器](https://millylee.github.io/anyrouter-check-in/)）：
 
@@ -68,8 +68,8 @@
 [
   {
     "name": "我的主账号",
-    "email": "account1@example.com",
-    "password": "account1_password"
+    "provider": "anyrouter",
+    "token": "<AnyRouter 访问令牌>"
   },
   {
     "name": "备用账号",
@@ -82,7 +82,8 @@
 
 **字段说明**：
 
-- `email` + `password`：推荐的登录方式；Agent Router 会优先直接调用登录 API，必要时再回退浏览器登录
+- `token`：New API 访问令牌，通过 HTTPS 发送，优先于其他凭据。使用令牌时可省略 `cookies`、`api_user`、`email` 和 `password`
+- `email` + `password`：Agent Router 会优先直接调用登录 API，必要时再回退浏览器登录
 - `cookies`：兼容旧版的 session cookies 登录方式
 - `api_user`：session cookies 登录时用于请求头的 new-api-user 参数；邮箱密码登录可省略
 - `provider` (可选)：指定使用的服务商，默认为 `anyrouter`
@@ -128,10 +129,11 @@
 
 ## 注意事项
 
-- 请确保每个账号的邮箱密码，或旧版 cookies 与 API User 配置正确
+- 请确认每个账号的令牌、邮箱密码或旧版 Cookie 配置有效
 - 可以在 Actions 页面查看详细的运行日志
 - 只要至少一个账号成功，workflow 就可能显示绿色；完整成功必须以日志末尾的 `Success: 账号总数/账号总数` 和 `Failed: 0/账号总数` 为准
-- 报 401 错误时，请重新登录并获取 cookies，相关记录见 [#6](https://github.com/millylee/anyrouter-check-in/issues/6)
+- 内置 Any Router 通过 `/api/user/checkin` 先查状态再提交。当天已签到时会跳过提交；接口返回网页或要求人工验证时，请到站点页面完成签到
+- 报 401 时，检查令牌是否有效；使用 Cookie 登录的账号可重新登录获取会话，相关记录见 [#6](https://github.com/millylee/anyrouter-check-in/issues/6)
 - 请求为 200 但出现 `Error 1040 (08004): Too many connections` 时，通常是服务端数据库连接问题，可稍后重试，相关记录见 [#7](https://github.com/millylee/anyrouter-check-in/issues/7)
 
 ## 配置示例
@@ -166,10 +168,7 @@
   {
     "name": "AnyRouter 主账号",
     "provider": "anyrouter",
-    "cookies": {
-      "session": "abc123session"
-    },
-    "api_user": "user123"
+    "token": "<AnyRouter 访问令牌>"
   },
   {
     "name": "AgentRouter 备用",
@@ -232,7 +231,7 @@
 
 - `domain` (必需)：服务商的域名
 - `login_path` (可选)：登录页面路径，默认为 `/login`（仅在 `bypass_method` 为 `"waf_cookies"` 时使用）
-- `sign_in_path` (可选)：签到 API 路径，默认为 `/api/user/sign_in`
+- `sign_in_path` (可选)：新建自定义服务商默认使用 `/api/user/sign_in`。支持 New API 访问令牌的自定义服务商可设为 `/api/user/checkin`
 - `user_info_path` (可选)：用户信息 API 路径，默认为 `/api/user/self`
 - `api_user_key` (可选)：API 用户标识请求头名称，默认为 `new-api-user`
 - `bypass_method` (可选)：WAF 绕过方法
