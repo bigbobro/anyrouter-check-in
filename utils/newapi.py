@@ -115,7 +115,9 @@ def exchange_refresh_cookie(client: httpx.Client, provider_domain: str) -> tuple
 	return access_token.strip(), ''
 
 
-def execute_new_api_checkin(client: httpx.Client, url: str, headers: dict) -> CheckinResult:
+def execute_new_api_checkin(
+	client: httpx.Client, url: str, headers: dict, *, verify_award: bool = False
+) -> CheckinResult:
 	"""Check status before writing and reconcile an uncertain write with one read."""
 	headers = {**headers, 'Accept': 'application/json'}
 	checked, reason = _read_status(client, url, headers)
@@ -133,10 +135,21 @@ def execute_new_api_checkin(client: httpx.Client, url: str, headers: dict) -> Ch
 		if payload is not None:
 			award = _read_award(payload)
 			if award is not None:
+				if verify_award:
+					verified, verification_error = _read_status(client, url, headers)
+					if verified is not True:
+						detail = verification_error or '今日状态仍为未签到'
+						return CheckinResult('failed', f'服务端已返回奖励，但复查未确认签到，不再提交。{detail}')
 				day, quota = award
 				return CheckinResult('awarded', f'{day} 签到成功，获得 {quota} 额度')
 			reason = '提交响应缺少有效的签到日期或奖励'
 		# These responses explicitly deny the write or require a user action.
+		if verify_award and (
+			300 <= response.status_code < 400
+			or response.headers.get('Content-Type', '').partition(';')[0].strip().lower()
+			in ('text/html', 'application/xhtml+xml')
+		):
+			return CheckinResult('failed', reason)
 		if response.status_code in (401, 403, 404, 429) or reason.startswith(('站点要求', '站点未启用')):
 			return CheckinResult('failed', reason)
 

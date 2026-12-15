@@ -28,6 +28,7 @@ from utils.browser import (
 	load_browser_login_settings,
 	login_with_email_form,
 	navigate_login_page,
+	prepare_anyrouter_pat_session,
 	prepare_browser_page,
 	save_login_screenshot,
 	solve_waf_slider,
@@ -358,7 +359,7 @@ async def login_with_credentials(
 		await context.close()
 
 
-def get_user_info(client, headers, user_info_url: str):
+def get_user_info(client, headers, user_info_url: str, *, require_identity: bool = False):
 	"""获取用户信息"""
 	try:
 		response = client.get(user_info_url, headers=headers, timeout=30)
@@ -374,6 +375,10 @@ def get_user_info(client, headers, user_info_url: str):
 			data = response.json()
 			if data.get('success'):
 				user_data = data.get('data', {})
+				if require_identity and (
+					data['success'] is not True or type(user_data.get('id')) is not int or user_data['id'] <= 0
+				):
+					return {'success': False, 'error': '无法确认 AnyRouter 账户身份'}
 				quota = round(user_data.get('quota', 0) / 500000, 2)
 				used_quota = round(user_data.get('used_quota', 0) / 500000, 2)
 				return {
@@ -384,7 +389,7 @@ def get_user_info(client, headers, user_info_url: str):
 				}
 		return {'success': False, 'error': f'Failed to get user info: HTTP {response.status_code}'}
 	except Exception as e:
-		return {'success': False, 'error': f'Failed to get user info: {str(e)[:50]}...'}
+		return {'success': False, 'error': f'Failed to get user info: {type(e).__name__}'}
 
 
 async def prepare_cookies(account_name: str, provider_config, user_cookies: dict) -> dict | None:
@@ -499,7 +504,25 @@ async def check_in_account(account: AccountConfig, account_index: int, app_confi
 
 	if account.token:
 		print(f'[AUTH] {account_name}: Using auth method -> access token')
-		return run_check_in_requests({}, account, account_name, provider_config, use_proxy=provider_config.use_proxy)
+		pat_cookies = {}
+		if account.provider == 'anyrouter':
+			if (
+				provider_config.domain.rstrip('/') != 'https://anyrouter.top'
+				or provider_config.user_info_path != '/api/user/self'
+				or provider_config.sign_in_path != NEW_API_CHECKIN_PATH
+			):
+				print(f'[FAILED] {account_name}: 内置 AnyRouter 令牌仅可用于官方接口')
+				return False, None, None
+			print(f'[INFO] {account_name}: 正在使用标准 Chrome 加载 AnyRouter 登录页')
+			session = await prepare_anyrouter_pat_session(
+				provider_config.waf_cookie_names or [], use_proxy=provider_config.use_proxy
+			)
+			if session is None:
+				return False, None, None
+			pat_cookies = session
+		return run_check_in_requests(
+			pat_cookies, account, account_name, provider_config, use_proxy=provider_config.use_proxy
+		)
 
 	# 邮箱密码优先
 	all_cookies = None
@@ -642,7 +665,8 @@ def run_check_in_requests(
 			if is_new_api:
 				user_info_path = '/' + user_info_path.lstrip('/')
 			user_info_url = f'{domain}{user_info_path}'
-			user_info_before = get_user_info(client, headers, user_info_url)
+			anyrouter_pat = account.provider == 'anyrouter' and bool(account.token)
+			user_info_before = get_user_info(client, headers, user_info_url, require_identity=anyrouter_pat)
 			if user_info_before and user_info_before.get('success'):
 				print(user_info_before['display'])
 			elif user_info_before:
@@ -650,7 +674,9 @@ def run_check_in_requests(
 
 			if is_new_api:
 				if user_info_before and user_info_before.get('success'):
-					result = execute_new_api_checkin(client, domain + NEW_API_CHECKIN_PATH, headers)
+					result = execute_new_api_checkin(
+						client, domain + NEW_API_CHECKIN_PATH, headers, verify_award=anyrouter_pat
+					)
 				else:
 					reason = user_info_before.get('error') if user_info_before else '无法读取账户资料'
 					result = CheckinResult('failed', f'账户资料验证失败，未发送签到请求。{reason}')

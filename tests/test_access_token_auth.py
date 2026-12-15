@@ -120,7 +120,9 @@ def test_provider_defaults_keep_legacy_custom_and_explicit_paths(monkeypatch):
 @pytest.mark.parametrize(
 	('scenario', 'state', 'requests_expected'),
 	[
-		('award', 'awarded', ['profile', 'status', 'submit', 'profile']),
+		('award', 'awarded', ['profile', 'status', 'submit', 'status', 'profile']),
+		('unconfirmed_award', 'failed', ['profile', 'status', 'submit', 'status']),
+		('missing_identity', 'failed', ['profile']),
 		('already', 'already_checked', ['profile', 'status']),
 		('preflight_html', 'failed', ['profile', 'status']),
 		('disabled', 'failed', ['profile', 'status']),
@@ -130,7 +132,7 @@ def test_provider_defaults_keep_legacy_custom_and_explicit_paths(monkeypatch):
 		('profile_html', 'failed', ['profile']),
 		('read_timeout', 'confirmed', ['profile', 'status', 'submit', 'status', 'profile']),
 		('concurrent_checkin', 'confirmed', ['profile', 'status', 'submit', 'status', 'profile']),
-		('submit_html', 'failed', ['profile', 'status', 'submit', 'status']),
+		('submit_html', 'failed', ['profile', 'status', 'submit']),
 		('invalid_award', 'failed', ['profile', 'status', 'submit', 'status']),
 		('human_verification', 'failed', ['profile', 'status', 'submit']),
 	],
@@ -141,14 +143,18 @@ def test_new_api_pat_via_account_entry_point(monkeypatch, scenario, state, reque
 	account = AccountConfig(cookies=None, provider='anyrouter', api_user='old-user-id', token='pat_test')
 	requests: list[str] = []
 
+	async def fake_session(names, *, use_proxy):
+		assert 'acw_tc' in names and not use_proxy
+		return {'acw_tc': 'temporary'}
+
 	async def unexpected_browser(*args, **kwargs):
-		pytest.fail('PAT requests must use the documented API directly')
+		pytest.fail('PAT must not enter the legacy browser flow')
 
 	def respond(request: httpx.Request):
 		assert request.url.host == 'anyrouter.top'
 		assert request.headers['Authorization'] == 'Bearer pat_test'
 		assert request.headers['Accept'] == 'application/json'
-		assert 'Cookie' not in request.headers
+		assert request.headers['Cookie'] == 'acw_tc=temporary'
 		assert 'New-Api-User' not in request.headers
 		if request.url.path == '/api/user/self':
 			requests.append('profile')
@@ -156,7 +162,9 @@ def test_new_api_pat_via_account_entry_point(monkeypatch, scenario, state, reque
 				return httpx.Response(401)
 			if scenario == 'profile_html':
 				return httpx.Response(200, headers={'Content-Type': 'text/html'}, text='<html>secret body</html>')
-			return httpx.Response(200, json={'success': True, 'data': {'quota': 0, 'used_quota': 0}})
+			if scenario == 'missing_identity':
+				return httpx.Response(200, json={'success': True, 'data': {}})
+			return httpx.Response(200, json={'success': True, 'data': {'id': 7, 'quota': 0, 'used_quota': 0}})
 
 		assert request.url.path == '/api/user/checkin'
 		if request.method == 'POST':
@@ -184,13 +192,16 @@ def test_new_api_pat_via_account_entry_point(monkeypatch, scenario, state, reque
 			return httpx.Response(403, json={'success': False, 'code': 'ACCESS_TOKEN_SCOPE_DENIED'})
 		if scenario == 'login_redirect':
 			return httpx.Response(302, headers={'Location': '/login'})
-		checked = scenario == 'already' or (scenario in ('read_timeout', 'concurrent_checkin') and 'submit' in requests)
+		checked = scenario == 'already' or (
+			scenario in ('award', 'read_timeout', 'concurrent_checkin') and 'submit' in requests
+		)
 		return httpx.Response(
 			200, json={'success': True, 'data': {'enabled': True, 'stats': {'checked_in_today': checked}}}
 		)
 
 	client = httpx.Client(transport=httpx.MockTransport(respond))
 	monkeypatch.setattr(checkin.httpx, 'Client', lambda **kwargs: client)
+	monkeypatch.setattr(checkin, 'prepare_anyrouter_pat_session', fake_session)
 	monkeypatch.setattr(checkin, 'prepare_cookies', unexpected_browser)
 	monkeypatch.setattr(checkin, 'login_with_credentials', unexpected_browser)
 
@@ -300,3 +311,41 @@ def test_refresh_failure_stops_before_checkin(monkeypatch, status, payload):
 	assert not success
 	assert after is not None and after['new_api_checkin'].state == 'failed'
 	assert calls == [('POST', '/api/user/auth/refresh')]
+
+
+@pytest.mark.parametrize('foreign_domain', [False, True])
+def test_builtin_pat_stops_before_api_on_browser_failure_or_foreign_domain(monkeypatch, foreign_domain):
+	monkeypatch.delenv('PROVIDERS', raising=False)
+	config = AppConfig.load_from_env()
+	if foreign_domain:
+		config.providers['anyrouter'].domain = 'https://anyrouter.top.example.org'
+
+	async def unavailable(*args, **kwargs):
+		assert not foreign_domain
+		return None
+
+	monkeypatch.setattr(checkin, 'prepare_anyrouter_pat_session', unavailable)
+	monkeypatch.setattr(checkin, 'run_check_in_requests', lambda *a, **kw: pytest.fail('unexpected API request'))
+	account = AccountConfig(cookies=None, token='pat_test')
+	assert asyncio.run(checkin.check_in_account(account, 0, config)) == (False, None, None)
+
+
+def test_custom_pat_keeps_direct_api_path(monkeypatch):
+	provider = ProviderConfig(name='custom', domain='https://custom.example.org', sign_in_path='/api/user/checkin')
+	account = AccountConfig(cookies=None, provider='custom', token='pat_test')
+
+	def respond(request):
+		assert request.url.host == 'custom.example.org'
+		assert 'Cookie' not in request.headers
+		assert request.method == 'GET'
+		if request.url.path == '/api/user/self':
+			return httpx.Response(200, json={'success': True, 'data': {'quota': 1}})
+		return httpx.Response(
+			200, json={'success': True, 'data': {'enabled': True, 'stats': {'checked_in_today': True}}}
+		)
+
+	client = httpx.Client(transport=httpx.MockTransport(respond))
+	monkeypatch.setattr(checkin.httpx, 'Client', lambda **kwargs: client)
+	monkeypatch.setattr(checkin, 'prepare_anyrouter_pat_session', lambda *a, **kw: pytest.fail('unexpected Chrome'))
+	ok, _, after = asyncio.run(checkin.check_in_account(account, 0, AppConfig(providers={'custom': provider})))
+	assert ok and after['new_api_checkin'].state == 'already_checked'

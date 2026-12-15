@@ -15,14 +15,16 @@ from urllib.parse import urlsplit
 
 from cloakbrowser.human.config import resolve_config
 from cloakbrowser.human.mouse_async import async_human_move
+from playwright.async_api import TimeoutError as BrowserTimeout
+from playwright.async_api import async_playwright
 
 from utils.debug import debug_print, is_debug_enabled
 from utils.newapi import NEW_API_AUTH_REFRESH_PATH, NEW_API_REFRESH_COOKIE_NAME
 from utils.popups import dismiss_popups, setup_popup_guard
-from utils.proxy import get_playwright_proxy
+from utils.proxy import get_playwright_proxy, get_proxy_server
 
 if TYPE_CHECKING:
-	from playwright.async_api import BrowserContext, Locator, Page
+	from playwright.async_api import BrowserContext, Locator, Page, Response
 
 EMAIL_LOGIN_BUTTON_NAMES = (
 	re.compile(r'邮箱或用户名'),
@@ -661,6 +663,58 @@ def _attach_network_debug_logging(page: Page) -> None:
 	page.on('response', on_response)
 	page.on('console', on_console)
 	page.on('pageerror', on_page_error)
+
+
+async def prepare_anyrouter_pat_session(cookie_names: list[str], *, use_proxy: bool) -> dict[str, str] | None:
+	"""Load the public sign-in page in a fresh Chrome context. Never give Chrome the PAT."""
+	origin = 'https://anyrouter.top'
+	try:
+		proxy = get_proxy_server(use_proxy=use_proxy)
+		async with async_playwright() as playwright:
+			browser = await playwright.chromium.launch(
+				channel='chrome',
+				headless=True,
+				proxy={'server': proxy} if proxy else None,
+				env={
+					key: os.environ[key]
+					for key in ('PATH', 'HOME', 'TMPDIR', 'LANG', 'DISPLAY', 'XAUTHORITY')
+					if key in os.environ
+				},
+			)
+			try:
+				page = await browser.new_page()
+				status = 0
+
+				def record_navigation(response: Response) -> None:
+					nonlocal status
+					if response.request.is_navigation_request() and response.frame == page.main_frame:
+						status = response.status
+
+				page.on('response', record_navigation)
+				await page.goto(origin + '/sign-in', wait_until='domcontentloaded')
+				# The first document may be an intermediate page. Wait for the real login form.
+				await page.wait_for_function(_SITE_READY_JS, timeout=WAF_READY_TIMEOUT_MS)
+				form = page.locator(
+					'input[type=password]:visible, input[name=username]:visible, #username:visible'
+				).first
+				await form.wait_for(state='visible', timeout=WAF_READY_TIMEOUT_MS)
+				await page.wait_for_load_state('load', timeout=WAF_READY_TIMEOUT_MS)
+				parts = urlsplit(page.url)
+				if _origin(page.url) != _origin(origin) or parts.path.rstrip('/') != '/sign-in':
+					print('[FAILED] AnyRouter 登录页已跳转到非预期地址，停止签到')
+					return None
+				if status != 200 or not await page.evaluate(_SITE_READY_JS) or not await form.is_visible():
+					print('[FAILED] AnyRouter 登录页未就绪或需要人工验证，请在站点页面确认')
+					return None
+				cookies = await page.context.cookies(origin + '/api/user/self')
+				return {item['name']: item['value'] for item in cookies if item['name'] in cookie_names}
+			finally:
+				await browser.close()
+	except BrowserTimeout:
+		print('[FAILED] AnyRouter 页面未就绪，可能需要人工验证或访问受限，请在站点页面确认')
+	except Exception as exc:
+		print(f'[FAILED] AnyRouter 标准 Chrome 加载失败 ({type(exc).__name__})，请检查浏览器安装和网络')
+	return None
 
 
 async def prepare_browser_page(page: Page) -> None:

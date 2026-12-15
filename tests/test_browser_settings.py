@@ -333,3 +333,45 @@ async def test_saved_browser_profile_must_match_requested_email(monkeypatch):
 	context.cookies.assert_not_awaited()
 	page.remove_listener.assert_called_once()
 	context.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('outcome', ['ready', 'verification', 'denied', 'foreign', 'timeout'])
+async def test_standard_chrome_pat_session(monkeypatch, outcome):
+	from utils import browser
+
+	monkeypatch.setenv('ANYROUTER_ACCOUNTS', 'not-for-browser')
+	monkeypatch.setenv('CHECKIN_PROXY_URL', 'http://localhost:8080')
+	context = AsyncMock()
+	context.cookies.return_value = [{'name': 'allowed', 'value': 'temporary'}, {'name': 'session', 'value': 'other'}]
+	page = Mock(context=context)
+	page.url = 'https://anyrouter.top/sign-in' if outcome != 'foreign' else 'https://other.example/sign-in'
+	page.wait_for_function = AsyncMock()
+	page.wait_for_load_state = AsyncMock()
+	page.locator.return_value.first = AsyncMock()
+	page.evaluate = AsyncMock(return_value=outcome != 'verification')
+	if outcome == 'timeout':
+		page.wait_for_function.side_effect = browser.BrowserTimeout('timeout')
+
+	async def navigate(*args, **kwargs):
+		on_response = page.on.call_args.args[1]
+		for status in [200, 403 if outcome == 'denied' else 200]:
+			on_response(Mock(frame=page.main_frame, status=status))
+
+	page.goto = navigate
+	chrome = AsyncMock()
+	chrome.new_page.return_value = page
+	launcher = AsyncMock(return_value=chrome)
+	manager = AsyncMock()
+	manager.__aenter__.return_value = SimpleNamespace(chromium=SimpleNamespace(launch=launcher))
+	monkeypatch.setattr(browser, 'async_playwright', lambda: manager)
+	session = await browser.prepare_anyrouter_pat_session(['allowed'], use_proxy=True)
+	assert launcher.call_args.kwargs['channel'] == 'chrome'
+	assert launcher.call_args.kwargs['proxy'] == {'server': 'http://localhost:8080'}
+	assert 'ANYROUTER_ACCOUNTS' not in launcher.call_args.kwargs['env']
+	chrome.close.assert_awaited_once()
+	if outcome == 'ready':
+		assert session == {'allowed': 'temporary'}
+	else:
+		assert session is None
+		context.cookies.assert_not_awaited()

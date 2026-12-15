@@ -95,7 +95,9 @@
 - 如果未提供 `name` 字段，会使用 `Account 1`、`Account 2` 等默认名称
 - `anyrouter` 与 `agentrouter` 配置已内置，无需填写
 
-New API 站点先用 `GET /api/user/checkin` 查询状态，确认今日未签到后才提交一次。已签到的账号会跳过提交。提交结果不明确时，脚本只再查询一次状态。通知中的奖励取自服务端返回的签到奖励字段。
+内置 AnyRouter 的 PAT 登录使用标准 Google Chrome 打开官方登录页，等待自动跳转和表单加载完成。浏览器使用临时会话，不接收 PAT。脚本仅向 `https://anyrouter.top` 的官方接口发送该令牌，先通过 `/api/user/self` 确认账户身份。遇到人工验证、拒绝访问或非预期跳转时会停止，请到官网确认。自定义站点请使用独立的 provider 名称和对应站点的令牌。
+
+New API 站点先用 `GET /api/user/checkin` 查询状态，确认今日未签到后才提交一次。已签到的账号会跳过提交。内置 AnyRouter 的 PAT 签到收到奖励后会回查今日状态。提交结果不明确时，脚本最多再查询一次状态，不重复提交。通知中的奖励取自服务端返回的签到奖励字段。
 
 ### New API 刷新 Cookie 登录
 
@@ -267,8 +269,8 @@ New API 站点先用 `GET /api/user/checkin` 查询状态，确认今日未签�
 **内置配置说明**：
 
 - `anyrouter`：
-  - `bypass_method: "waf_cookies"`（需要先获取 WAF cookies，然后执行签到）
-  - `sign_in_path: "/api/user/sign_in"`
+  - PAT 使用标准 Chrome，旧版 Cookie 登录沿用 `bypass_method: "waf_cookies"`
+  - `sign_in_path: "/api/user/checkin"`
 - `agentrouter`：
   - `api_login: true`（优先直接调用 `/api/user/login` 完成登录与签到，失败再回退浏览器登录）
   - `bypass_method: "waf_cookies"`（需要获取 `acw_tc`，仅浏览器回退路径使用）
@@ -391,7 +393,8 @@ CHECKIN_PROXY_URL=http://127.0.0.1:7890 uv run checkin.py
 # 安装所有依赖
 uv sync --dev
 
-# 安装 CloakBrowser 浏览器
+# 内置 AnyRouter PAT 需要本机已安装 Google Chrome 稳定版。GitHub 托管 Ubuntu 镜像已预装。
+# 其他浏览器登录路径安装 CloakBrowser
 uv run python -m cloakbrowser install
 # 如需使用本地浏览器，可设置 CLOAKBROWSER_BINARY_PATH=/path/to/browser
 
