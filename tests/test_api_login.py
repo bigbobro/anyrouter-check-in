@@ -1,9 +1,11 @@
+import asyncio
 import json
 
 import httpx
+import pytest
 
 import checkin
-from utils.config import AppConfig, ProviderConfig
+from utils.config import AccountConfig, AppConfig, ProviderConfig
 
 
 def _make_provider(**overrides) -> ProviderConfig:
@@ -78,6 +80,30 @@ def test_api_login_success_returns_session_cookies_and_user_id(monkeypatch):
 	assert result is not None
 	assert result.cookies.get('session') == 'session-value'
 	assert result.api_user == '42'
+
+
+@pytest.mark.parametrize(('checked_in', 'confirmed'), [(True, True), (False, False), (None, False), ('false', False)])
+def test_agentrouter_retains_explicit_checkin_confirmation_when_profile_returns_html(
+	monkeypatch, checked_in, confirmed
+):
+	def handler(request: httpx.Request) -> httpx.Response:
+		if request.method == 'POST' and request.url.path == '/api/user/login':
+			return httpx.Response(
+				200,
+				json={'success': True, 'data': {'id': 42, 'checked_in': checked_in}},
+				headers={'set-cookie': 'session=test-session; Path=/; HttpOnly'},
+			)
+		assert request.method == 'GET' and request.url.path == '/api/user/self'
+		return httpx.Response(200, html='<html>Access Verification</html>')
+
+	_patch_client(monkeypatch, handler)
+	account = AccountConfig(cookies=None, provider='agentrouter', email='user@example.com', password='test-password')
+	config = AppConfig(providers={'agentrouter': _make_provider()})
+	success, _, profile = asyncio.run(checkin.check_in_account(account, 0, config))
+
+	assert success is confirmed
+	assert profile is not None and profile['success'] is False
+	assert '账户资料接口返回网页' in profile['error']
 
 
 def test_api_login_rejected_credentials_disables_browser_fallback(monkeypatch):

@@ -227,11 +227,12 @@ def login_via_api(
 				return None, True
 			api_user = str(data['id']) if data.get('id') is not None else None
 
-			if data.get('checked_in'):
-				print(f'[SUCCESS] {account_name}: API login successful, check-in reward granted')
+			checkin_confirmed = data.get('checked_in') is True
+			if checkin_confirmed:
+				print(f'[SUCCESS] {account_name}: API login successful, check-in confirmed by login response')
 			else:
-				print(f'[SUCCESS] {account_name}: API login successful (already checked in today)')
-			return BrowserLoginResult(cookies=cookies, api_user=api_user), False
+				print(f'[INFO] {account_name}: API login successful')
+			return BrowserLoginResult(cookies=cookies, api_user=api_user, checkin_confirmed=checkin_confirmed), False
 
 	except Exception as e:
 		print(f'[WARN] {account_name}: API login error - {str(e)[:80]}, will fallback to browser login')
@@ -504,6 +505,7 @@ async def check_in_account(account: AccountConfig, account_index: int, app_confi
 	all_cookies = None
 	resolved_api_user: str | None = None
 	resolved_access_token: str | None = None
+	login_checkin_confirmed = False
 	auth_method = None
 	if account.has_login_credentials():
 		print(f'[INFO] {account_name}: Attempting email/password login (priority)...')
@@ -535,6 +537,7 @@ async def check_in_account(account: AccountConfig, account_index: int, app_confi
 			all_cookies = login_result.cookies
 			resolved_api_user = login_result.api_user
 			resolved_access_token = login_result.access_token
+			login_checkin_confirmed = login_result.checkin_confirmed
 			auth_method = 'email/password'
 		else:
 			print(f'[FAILED] {account_name}: Email/password login failed, will not use stale session cookies')
@@ -562,6 +565,7 @@ async def check_in_account(account: AccountConfig, account_index: int, app_confi
 		api_user_override=resolved_api_user,
 		use_proxy=provider_config.use_proxy,
 		token=token,
+		login_checkin_confirmed=login_checkin_confirmed,
 	)
 
 
@@ -574,6 +578,7 @@ def run_check_in_requests(
 	api_user_override: str | None = None,
 	use_proxy: bool = False,
 	token: str | None = None,
+	login_checkin_confirmed: bool = False,
 ) -> tuple[bool, dict | None, dict | None]:
 	"""执行 HTTP 签到请求（同步，避免在 async 上下文中使用阻塞 httpx）。"""
 	token = account.token or token
@@ -666,6 +671,9 @@ def run_check_in_requests(
 				print(f'[INFO] {account_name}: Check-in completed automatically (triggered by user info request)')
 				return True, user_info_before, user_info_after
 			error = user_info_after.get('error', 'Unknown error') if user_info_after else 'Unknown error'
+			if login_checkin_confirmed:
+				print(f'[WARN] {account_name}: 登录接口已确认签到，余额未核对。{error}')
+				return True, user_info_before, user_info_after
 			print(f'[FAILED] {account_name}: Auto check-in failed - {error}')
 			return False, user_info_before, user_info_after
 

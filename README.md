@@ -140,6 +140,7 @@ New API 站点先用 `GET /api/user/checkin` 查询状态，确认今日未签�
 - 请确认每个账号的令牌、邮箱密码或旧版 Cookie 配置有效
 - 可以在 Actions 页面查看详细的运行日志
 - 只要至少一个账号成功，workflow 就可能显示绿色；完整成功必须以日志末尾的 `Success: 账号总数/账号总数` 和 `Failed: 0/账号总数` 为准
+- AgentRouter 登录接口明确确认签到后，余额查询失败会记录为「余额未核对」，已确认的签到仍计为成功
 - 内置 Any Router 通过 `/api/user/checkin` 先查状态再提交。当天已签到时会跳过提交；接口返回网页或要求人工验证时，请到站点页面完成签到
 - 报 401 时，检查令牌是否有效；使用 Cookie 登录的账号可重新登录获取会话，相关记录见 [#6](https://github.com/millylee/anyrouter-check-in/issues/6)
 - 请求为 200 但出现 `Error 1040 (08004): Too many connections` 时，通常是服务端数据库连接问题，可稍后重试，相关记录见 [#7](https://github.com/millylee/anyrouter-check-in/issues/7)
