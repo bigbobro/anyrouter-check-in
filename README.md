@@ -84,8 +84,8 @@
 
 - `token`：New API 访问令牌，通过 HTTPS 发送，优先于其他凭据。使用令牌时可省略 `cookies`、`api_user`、`email` 和 `password`
 - `email` + `password`：Agent Router 会优先直接调用登录 API，必要时再回退浏览器登录
-- `cookies`：兼容旧版的 session cookies 登录方式
-- `api_user`：session cookies 登录时用于请求头的 new-api-user 参数；邮箱密码登录可省略
+- `cookies` 支持旧版 session 和新版 New API 的 `new_api_refresh`，可填写 JSON 对象或 Cookie 字符串。
+- `api_user` 用于旧版 session 的 `new-api-user` 请求头。使用邮箱密码、访问令牌或新版刷新 Cookie 时可省略。
 - `provider` (可选)：指定使用的服务商，默认为 `anyrouter`
 - `name` (可选)：自定义账号显示名称，用于通知和日志中标识账号
 
@@ -95,7 +95,15 @@
 - 如果未提供 `name` 字段，会使用 `Account 1`、`Account 2` 等默认名称
 - `anyrouter` 与 `agentrouter` 配置已内置，无需填写
 
-如果 Any Router 使用 session cookies 登录，接下来获取 cookies 与 `api_user` 的值。
+New API 站点先用 `GET /api/user/checkin` 查询状态，确认今日未签到后才提交一次。已签到的账号会跳过提交。提交结果不明确时，脚本只再查询一次状态。通知中的奖励取自服务端返回的签到奖励字段。
+
+### New API 刷新 Cookie 登录
+
+使用 `/api/user/checkin` 的站点可通过 `new_api_refresh` 换取短期访问令牌。刷新失败时，该账号会停止签到。服务端可能在刷新时轮换 Cookie，脚本不会自动回写 GitHub Secrets。若原值失效，请更新账号配置。定时任务推荐使用专用 PAT。
+
+### 旧版 session cookies 登录
+
+如果使用 session cookies 登录，接下来获取 cookies 与 api_user 的值。
 
 通过 F12 工具切到 Application 面板，获取 `session` 的值。session 失效并出现 401 后，请重新登录并获取。
 
@@ -230,8 +238,9 @@
 **字段说明**：
 
 - `domain` (必需)：服务商的域名
-- `login_path` (可选)：登录页面路径，默认为 `/login`（仅在 `bypass_method` 为 `"waf_cookies"` 时使用）
-- `sign_in_path` (可选)：新建自定义服务商默认使用 `/api/user/sign_in`。支持 New API 访问令牌的自定义服务商可设为 `/api/user/checkin`
+- `login_path` 指定浏览器登录页面，默认使用 `/login`，内置 AnyRouter 使用 `/sign-in`。
+- `console_path` 指定登录后验证会话的控制台，默认使用 `/console`，内置 AnyRouter 使用 `/dashboard`。
+- `sign_in_path` (可选)：签到 API 路径。普通自定义站点默认为 `/api/user/sign_in`；内置 AnyRouter 默认为 `/api/user/checkin`；显式设置优先。
 - `user_info_path` (可选)：用户信息 API 路径，默认为 `/api/user/self`
 - `api_user_key` (可选)：API 用户标识请求头名称，默认为 `new-api-user`
 - `bypass_method` (可选)：WAF 绕过方法

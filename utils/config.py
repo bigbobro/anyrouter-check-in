@@ -8,7 +8,22 @@ import os
 from dataclasses import dataclass, field
 from typing import Dict, List, Literal
 
+from utils.newapi import NEW_API_REFRESH_COOKIE_NAME
+
 NEW_API_CHECKIN_PATH = '/api/user/checkin'
+
+
+def parse_cookies(cookies_data: dict | str | None) -> dict:
+	"""配置校验和请求使用相同的 Cookie 键值解析规则。"""
+	if isinstance(cookies_data, dict):
+		return cookies_data
+	cookies = {}
+	if isinstance(cookies_data, str):
+		for item in cookies_data.split(';'):
+			key, separator, value = item.strip().partition('=')
+			if separator and key.strip():
+				cookies[key.strip()] = value.strip()
+	return cookies
 
 
 @dataclass
@@ -26,6 +41,7 @@ class ProviderConfig:
 	use_proxy: bool = False
 	persist_profile: bool = False
 	api_login: bool = False
+	console_path: str = '/console'
 
 	def __post_init__(self):
 		required_waf_cookies = set()
@@ -57,6 +73,7 @@ class ProviderConfig:
 			name=name,
 			domain=data['domain'],
 			login_path=data.get('login_path', defaults.login_path if defaults else '/login'),
+			console_path=data.get('console_path', defaults.console_path if defaults else '/console'),
 			sign_in_path=data.get('sign_in_path', defaults.sign_in_path if defaults else '/api/user/sign_in'),
 			user_info_path=data.get('user_info_path', defaults.user_info_path if defaults else '/api/user/self'),
 			api_user_key=data.get('api_user_key', defaults.api_user_key if defaults else 'new-api-user'),
@@ -89,7 +106,8 @@ class AppConfig:
 			'anyrouter': ProviderConfig(
 				name='anyrouter',
 				domain='https://anyrouter.top',
-				login_path='/login',
+				login_path='/sign-in',
+				console_path='/dashboard',
 				sign_in_path=NEW_API_CHECKIN_PATH,
 				user_info_path='/api/user/self',
 				api_user_key='new-api-user',
@@ -225,7 +243,9 @@ def load_accounts_config() -> list[AccountConfig] | None:
 
 			has_cookies = account_dict.get('cookies')
 			has_login = account_dict.get('email') and account_dict.get('password')
-			if 'api_user' not in account_dict and not (has_login or token):
+			refresh_cookie = parse_cookies(has_cookies).get(NEW_API_REFRESH_COOKIE_NAME)
+			has_refresh_cookie = isinstance(refresh_cookie, str) and bool(refresh_cookie.strip())
+			if 'api_user' not in account_dict and not (has_login or token or has_refresh_cookie):
 				print(f'ERROR: Account {i + 1} missing api_user for session cookies login')
 				return None
 
